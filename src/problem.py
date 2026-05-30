@@ -36,9 +36,31 @@ class ProblemData:
 
 
 def load_problem(filepath: str) -> ProblemData:
-    """Parse the input file and return a ProblemData instance."""
+    """
+    Parse the input file and return a ProblemData instance.
+
+    Supports two formats:
+      - Keyword format  : lines starting with N_JOBS, TIME_MATRIX, etc.
+      - Comment format  : sections separated by '#' comment lines,
+                          jobs defined as J1={O1,O3,...}.
+    """
     with open(filepath, encoding="utf-8") as f:
-        raw = [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
+        lines = f.readlines()
+
+    # Detect format: keyword format has 'N_JOBS' as first data token
+    first_data = next(
+        (ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")),
+        "",
+    )
+    if first_data.startswith("N_"):
+        return _load_keyword_format(lines)
+    return _load_comment_format(lines)
+
+
+def _load_keyword_format(lines) -> ProblemData:
+    """Original keyword-based format (N_JOBS, TIME_MATRIX, ...)."""
+    import re as _re
+    raw = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")]
 
     n_jobs = n_machines = n_op_types = None
     time_rows: List[List[float]] = []
@@ -69,8 +91,64 @@ def load_problem(filepath: str) -> ProblemData:
             if len(energy_rows) == n_op_types:
                 section = None
         elif section == "jobs":
-            # Convert 1-indexed op types to 0-indexed
             jobs.append([int(x) - 1 for x in tok])
+
+    return ProblemData(
+        n_jobs=n_jobs,
+        n_machines=n_machines,
+        n_op_types=n_op_types,
+        time_matrix=np.array(time_rows),
+        energy_matrix=np.array(energy_rows),
+        jobs=jobs,
+    )
+
+
+def _load_comment_format(lines) -> ProblemData:
+    """
+    Comment-delimited format:
+      #tiempos ...  -> time matrix rows follow
+      #consumo ...  -> energy matrix rows follow
+      #Trabajos     -> job definitions follow as J1={O1,O3,...}
+    """
+    import re as _re
+
+    section = None
+    time_rows: List[List[float]] = []
+    energy_rows: List[List[float]] = []
+    jobs: List[List[int]] = []
+
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        if line.startswith("#"):
+            low = line.lower()
+            if "tiempo" in low:
+                section = "time"
+            elif "consumo" in low or "energe" in low:
+                section = "energy"
+            elif "trabajo" in low:
+                section = "jobs"
+            continue
+
+        if section == "time":
+            vals = line.split()
+            if vals:
+                time_rows.append([float(x) for x in vals])
+        elif section == "energy":
+            vals = line.split()
+            if vals:
+                energy_rows.append([float(x) for x in vals])
+        elif section == "jobs":
+            m = _re.match(r"J\d+\s*=\s*\{([^}]+)\}", line)
+            if m:
+                ops = [int(tok[1:]) - 1 for tok in m.group(1).split(",")]
+                jobs.append(ops)
+
+    n_op_types  = len(time_rows)
+    n_machines  = len(time_rows[0]) if time_rows else 0
+    n_jobs      = len(jobs)
 
     return ProblemData(
         n_jobs=n_jobs,

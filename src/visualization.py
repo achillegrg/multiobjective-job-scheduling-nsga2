@@ -24,9 +24,19 @@ import os
 from src.nsga2 import Individual
 
 # Colour palettes
-_JOB_COLORS  = ["#2196F3", "#E53935", "#43A047", "#FB8C00", "#8E24AA", "#00ACC1"]
-_RANK_CMAP   = "plasma"
-OP_NAMES     = {0: "O1", 1: "O2", 2: "O3", 3: "O4", 4: "O5"}
+_JOB_COLORS_BASE = [
+    "#2196F3", "#E53935", "#43A047", "#FB8C00", "#8E24AA", "#00ACC1",
+    "#FF6F00", "#558B2F", "#AD1457", "#00838F", "#6A1B9A", "#2E7D32",
+]
+_RANK_CMAP = "plasma"
+
+
+def _job_color(jid: int) -> str:
+    return _JOB_COLORS_BASE[jid % len(_JOB_COLORS_BASE)]
+
+
+def _op_name(ot: int) -> str:
+    return f"O{ot + 1}"
 
 
 # ---------------------------------------------------------------------------
@@ -55,13 +65,13 @@ def plot_gantt(schedule: list, title: str = "Gantt Chart – Job Schedule") -> p
         ax.barh(
             m, dur, left=s["start"],
             height=0.55, align="center",
-            color=_JOB_COLORS[jid % len(_JOB_COLORS)],
+            color=_job_color(jid),
             edgecolor="black", linewidth=0.6, alpha=0.88,
         )
         if dur > 0.3:
             cx = s["start"] + dur / 2
             ax.text(
-                cx, m, f"J{jid+1}({OP_NAMES[otype]})",
+                cx, m, f"J{jid+1}({_op_name(otype)})",
                 ha="center", va="center", fontsize=6.5, fontweight="bold", color="white",
             )
 
@@ -74,7 +84,8 @@ def plot_gantt(schedule: list, title: str = "Gantt Chart – Job Schedule") -> p
     ax.set_title(title, fontsize=12)
     ax.grid(axis="x", alpha=0.3)
 
-    patches = [mpatches.Patch(color=_JOB_COLORS[j], label=f"Job {j+1}") for j in range(6)]
+    n_jobs = max(s["job"] for s in schedule) + 1
+    patches = [mpatches.Patch(color=_job_color(j), label=f"Job {j+1}") for j in range(n_jobs)]
     patches.append(
         mpatches.Patch(color="crimson", linestyle="--", fill=False, label=f"Makespan={makespan:.2f}")
     )
@@ -359,7 +370,7 @@ def save_output_table(
     Format mirrors the example in the assignment brief:
       Machine | Job(Op) | Start | End | Partial Energy (cumulative per machine)
     """
-    OP = {0: "O1", 1: "O2", 2: "O3", 3: "O4", 4: "O5"}
+    OP = {i: f"O{i+1}" for i in range(max(s["op_type"] for s in schedule) + 1)}
 
     sorted_sched = sorted(schedule, key=lambda s: (s["machine"], s["start"]))
     n_machines   = max(s["machine"] for s in sorted_sched) + 1

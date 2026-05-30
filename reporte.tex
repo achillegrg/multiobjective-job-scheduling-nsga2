@@ -1,0 +1,922 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,mexico]{babel}
+\usepackage[top=2.5cm, bottom=2.5cm, left=3cm, right=3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{caption}
+\usepackage{longtable}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[colorlinks=true, linkcolor=NavyBlue, urlcolor=NavyBlue, citecolor=NavyBlue]{hyperref}
+\usepackage{setspace}
+\onehalfspacing
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\small Práctica 1 – NSGA-II Job Scheduling}
+\lhead{\small Tópicos Avanzados de Algoritmos Bioinspirados}
+\cfoot{\thepage}
+\setlength{\parskip}{0.5em}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\begin{document}
+
+% ─────────────────────────────────────────────────────────────────────────────
+% PORTADA
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{titlepage}
+  \centering
+  \vspace*{1cm}
+  {\Large \textbf{Instituto Politécnico Nacional}}\\[0.3cm]
+  {\large Centro de Investigación en Computación}\\[0.3cm]
+  {\large Tópicos Avanzados de Algoritmos Bioinspirados}\\[0.5cm]
+  \rule{\linewidth}{0.5pt}\\[0.8cm]
+  {\LARGE \textbf{Práctica 1}}\\[0.4cm]
+  {\Large Problema de Planificación de Tareas Multiobjetivo}\\[0.3cm]
+  {\large Implementación del algoritmo NSGA-II — 3 escenarios}\\[1cm]
+  \rule{\linewidth}{0.5pt}\\[1cm]
+  \begin{tabular}{ll}
+    \textbf{Integrante:} & Michel, Achile Marie Eugène \\[0.5em]
+    \textbf{Profesora:}  & Dra.\ Miriam Pescador Rojas \\[0.5em]
+    \textbf{Fecha:}      & 29 de mayo de 2026 \\
+  \end{tabular}
+  \vfill
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Introducción}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Problema de planificación de tareas (\textit{Job Scheduling Problem})}
+
+El \textit{Flexible Job Scheduling Problem} (FJSP) consiste en asignar un conjunto de
+$n$ trabajos $J = \{J_1,\ldots,J_n\}$ a $p$ máquinas $M = \{M_1,\ldots,M_p\}$.
+Cada trabajo $J_x$ posee $q_x$ operaciones que deben ejecutarse en orden estricto;
+cada operación puede procesarse en cualquiera de las $p$ máquinas, con tiempos
+y consumos energéticos dependientes de la máquina asignada.
+
+Las restricciones del modelo son:
+\begin{enumerate}
+  \item \textbf{Precedencia:} la operación $O_{k+1}$ de un trabajo no puede iniciar
+        antes de que $O_k$ termine.
+  \item \textbf{FIFO por máquina:} dentro de cada máquina las operaciones se atienden
+        en orden de llegada de los trabajos ($J_1 \succ J_2 \succ \cdots$).
+  \item \textbf{Asignación fija:} una vez asignada una operación, no se reasigna.
+  \item \textbf{Sin consumo en espera:} una máquina inactiva no consume energía.
+\end{enumerate}
+
+Las tres funciones objetivo son:
+\begin{align}
+  f_1 &= \min\left\{\max_{j \in M}\left(\sum_{i \in j} t_{ij} \cdot x_{ij}\right)\right\}
+       && \text{(makespan)}, \label{eq:f1}\\
+  f_2 &= \min\sum_{i=1}^{k}\sum_{j=1}^{p} c_{ij} \cdot x_{ij}
+       && \text{(consumo energético total)}, \label{eq:f2}\\
+  f_3 &= \min(W_{\max} - W_{\min})
+       && \text{(balance de carga)}, \label{eq:f3}
+\end{align}
+donde $x_{ij}=1$ si la operación $i$ se asigna a la máquina $j$,
+$t_{ij}$ es el tiempo de procesamiento, $c_{ij}$ el consumo energético,
+y $W_{\min}$/$W_{\max}$ el número de operaciones de la máquina menos/más cargada.
+
+\subsection{Optimización multiobjetivo y frente de Pareto}
+
+Una solución $\mathbf{a}$ \textbf{domina} a $\mathbf{b}$ ($\mathbf{a}\prec\mathbf{b}$) si
+$\forall\,m:\,f_m(\mathbf{a})\leq f_m(\mathbf{b})$ y
+$\exists\,m:\,f_m(\mathbf{a})<f_m(\mathbf{b})$.
+El \textbf{frente de Pareto} es el conjunto de todas las soluciones no dominadas:
+ninguna otra solución las mejora simultáneamente en todos los objetivos.
+
+\subsection{Algoritmo NSGA-II}
+
+NSGA-II \cite{deb2002fast} construye iterativamente una aproximación del frente de Pareto
+mediante tres mecanismos:
+
+\paragraph{Ordenamiento por dominancia.}
+La población combinada $R_t = P_t \cup Q_t$ (tamaño $2N$) se clasifica en frentes
+$\mathcal{F}_1, \mathcal{F}_2,\ldots$ por dominancia anidada.
+Cada individuo recibe un rango $r = k$ si pertenece a $\mathcal{F}_k$.
+
+\paragraph{Distancia de aglomeración (\textit{Crowding Distance}).}
+Para preservar diversidad dentro de un frente:
+\begin{equation}
+  \text{CD}(i) = \sum_{m=1}^{M}
+    \frac{f_m^{(i+1)} - f_m^{(i-1)}}{f_m^{\max} - f_m^{\min}}.
+\end{equation}
+Los individuos extremos del frente reciben $\text{CD}=\infty$.
+
+\paragraph{Selección y elitismo.}
+Torneo binario con comparación crowded: se prefiere el individuo de menor rango o,
+en empate, mayor CD. $P_{t+1}$ se llena frente a frente desde $R_t$; el último frente
+incompleto se ordena por CD descendente.
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Diseño del algoritmo}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Codificación del cromosoma}
+
+Se utiliza \textbf{codificación entera}: un arreglo de longitud $k$ (total de operaciones),
+donde el índice es el identificador global de la operación (0-indexado, consecutivo entre
+todos los trabajos) y el valor es la máquina asignada (0-indexado).
+
+\begin{center}
+\small
+\begin{tabular}{c|ccc|ccc|ccccc|cc|cc|cccc}
+\textbf{Índice} & 0&1&2 & 3&4&5 & 6&7&8&9&10 & 11&12 & 13&14 & 15&16&17&18\\
+\hline
+\textbf{Job}    & \multicolumn{3}{c|}{$J_1$} & \multicolumn{3}{c|}{$J_2$} &
+                  \multicolumn{5}{c|}{$J_3$} & \multicolumn{2}{c|}{$J_4$} &
+                  \multicolumn{2}{c|}{$J_5$} & \multicolumn{4}{c}{$J_6$}\\
+\textbf{Ejemplo}& 2&0&3 & 1&2&0 & 3&1&0&2&1 & 3&0 & 2&1 & 0&3&2&1\\
+\end{tabular}
+\end{center}
+
+\noindent\textbf{Justificación:} la codificación entera es compacta, no requiere mecanismos
+de reparación (todo valor en $[0, p-1]$ es factible) y es directamente compatible con
+operadores de cruza estándar.
+
+\subsection{Operadores de variación}
+
+\begin{description}
+  \item[Cruza de dos puntos ($p_c = 0.9$).]
+    Se eligen dos puntos $a<b$; los hijos heredan los segmentos $[0,a)$, $[b,k)$
+    del padre 1 y el segmento $[a,b)$ del padre 2 (y viceversa).
+    Preserva bloques contiguos de asignación, favoreciendo la herencia de
+    sub-schedules eficientes.
+  \item[Mutación por reinicio aleatorio ($p_m = 1/k$).]
+    Cada gen se reasigna aleatoriamente con probabilidad $p_m$.
+    Con $p_m = 1/k$ se espera en promedio un cambio por individuo,
+    equilibrando diversificación e intensificación.
+\end{description}
+
+\subsection{Parámetros}
+
+\begin{table}[H]
+\centering
+\caption{Parámetros del algoritmo NSGA-II (iguales para los tres escenarios).}
+\begin{tabular}{llp{6cm}}
+\toprule
+\textbf{Parámetro} & \textbf{Valor} & \textbf{Justificación} \\
+\midrule
+Tamaño de población $N$ & 100 & Balance exploración/costo computacional \\
+Generaciones & 200 & Convergencia observada empíricamente \\
+$p_c$ & 0.9 & Estándar NSGA-II; alta recombinación \\
+$p_m$ & $1/k$ & Un gen muta en promedio por cromosoma \\
+Semilla & 42 & Reproducibilidad \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Tamaños del espacio de búsqueda}
+
+\begin{table}[H]
+\centering
+\caption{Características de los tres escenarios de prueba.}
+\label{tab:escenarios}
+\begin{tabular}{lccccr}
+\toprule
+\textbf{Escenario} & \textbf{Trabajos} & \textbf{Máquinas} & \textbf{Tipos op.} &
+\textbf{Ops. totales ($k$)} & \textbf{$|\mathcal{S}| = p^k$} \\
+\midrule
+Escenario 1 &  6 &  4 &  5 & 19 & $4^{19} \approx 2.75\times10^{11}$ \\
+Escenario 2 & 10 & 10 &  8 & 40 & $10^{40} = 10^{40}$ \\
+Escenario 3 & 12 &  5 & 15 & 59 & $5^{59} \approx 1.73\times10^{41}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los escenarios 2 y 3 tienen espacios de búsqueda astronomicamente mayores,
+por lo que la aproximación heurística de NSGA-II es indispensable.
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Resultados – Escenario 1 (6 trabajos, 4 máquinas, 5 tipos de operación)}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Problema 1: $f_1$ (makespan) y $f_2$ (energía)}
+
+\subsubsection{Tabla de planificación (mínimo makespan)}
+
+\begin{table}[H]
+\centering
+\caption{Planificación óptima de mínimo makespan – Escenario 1, Problema 1.}
+\label{tab:sched_e1p1}
+\small
+\begin{tabular}{clrrr}
+\toprule
+\textbf{Máquina} & \textbf{Trabajo(Op.)} & \textbf{T.ini} & \textbf{T.fin} & \textbf{E.acum.} \\
+\midrule
+\multirow{5}{*}{1}
+  & J2(O1) &  0.00 &  3.50 &  1.20 \\
+  & J2(O3) &  3.50 &  9.60 &  2.30 \\
+  & J3(O3) &  9.60 & 15.70 &  3.40 \\
+  & J3(O4) & 15.70 & 20.50 & 11.20 \\
+  & J3(O5) & 20.50 & 24.30 & 13.10 \\
+\midrule
+\multirow{4}{*}{2}
+  & J1(O2) &  0.00 &  4.20 &  1.50 \\
+  & J3(O2) &  4.20 &  8.40 &  3.00 \\
+  & J5(O2) &  8.40 & 12.60 &  4.50 \\
+  & J5(O4) & 12.60 & 17.90 &  7.80 \\
+\midrule
+\multirow{5}{*}{3}
+  & J3(O1) &  0.00 &  2.50 &  3.50 \\
+  & J4(O4) &  2.50 &  6.30 & 12.30 \\
+  & J6(O1) &  6.30 &  8.80 & 15.80 \\
+  & J6(O2) &  8.80 & 16.40 & 22.40 \\
+  & J6(O4) & 16.40 & 20.20 & 31.20 \\
+\midrule
+\multirow{5}{*}{4}
+  & J1(O4) &  4.20 &  8.90 &  9.70 \\
+  & J1(O5) &  8.90 & 12.50 & 13.30 \\
+  & J2(O5) & 12.50 & 16.10 & 16.90 \\
+  & J4(O5) & 16.10 & 19.70 & 20.50 \\
+  & J6(O5) & 20.20 & 23.80 & 24.10 \\
+\midrule
+\multicolumn{2}{l}{\textbf{Makespan}} & \multicolumn{3}{r}{\textbf{24.30 s}} \\
+\multicolumn{2}{l}{\textbf{Energía total}} & \multicolumn{3}{r}{\textbf{76.20}} \\
+\multicolumn{2}{l}{\textbf{Balance}} & \multicolumn{3}{r}{\textbf{1}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Diagramas de Gantt}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/problem1/gantt_makespan.png}
+  \caption{Gantt – mínimo makespan ($C_{\max}=24.30\,\text{s}$, energía$=76.20$).
+           Escenario 1, Problema 1.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/problem1/gantt_energy.png}
+  \caption{Gantt – mínima energía ($C_{\max}=73.90\,\text{s}$, energía$=37.80$).
+           Escenario 1, Problema 1.}
+\end{figure}
+
+\subsubsection{Dominancia de Pareto – generaciones 1, 2 y 3}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/problem1/pareto_gen1_2_3.png}
+  \caption{Frente de Pareto (estrellas) y ranking por dominancia (color)
+           en las generaciones 1, 2 y 3. Escenario 1, Problema 1.}
+  \label{fig:pgen_e1p1}
+\end{figure}
+
+El frente de rango 1 se desplaza hacia menores valores en ambos objetivos con
+cada generación, mostrando la convergencia progresiva del algoritmo.
+
+\subsubsection{Crowding Distance – 3 casos}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/problem1/crowding_distance.png}
+  \caption{Distancia de aglomeración: el rectángulo coloreado muestra el cubo de
+           aglomeración; mayor área implica mayor CD y mayor probabilidad de
+           selección. Escenario 1, Problema 1.}
+\end{figure}
+
+\subsubsection{Frente de Pareto final y soluciones no dominadas}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\linewidth]{results/problem1/final_pareto.png}
+  \caption{Frente de Pareto final (generación 200). Escenario 1, Problema 1.}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Soluciones no dominadas representativas – Escenario 1, Problema 1.}
+\label{tab:pf_e1p1}
+\begin{tabular}{rr}
+\toprule
+$f_1$ \textbf{Makespan (s)} & $f_2$ \textbf{Energía} \\
+\midrule
+ 24.30 & 76.20 \\ 26.80 & 70.70 \\ 29.30 & 65.90 \\
+ 32.10 & 58.70 \\ 33.20 & 57.40 \\ 37.40 & 52.30 \\
+ 38.10 & 50.50 \\ 42.90 & 47.50 \\ 49.60 & 45.00 \\
+ 53.80 & 40.70 \\ 73.90 & 37.80 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Convergencia}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/problem1/convergence.png}
+  \caption{Evolución del mejor $f_1$ y $f_2$ sobre 200 generaciones.
+           Escenario 1, Problema 1.}
+\end{figure}
+
+% ──────────────────────────────────────────────────────────────────────────────
+\subsection{Problema 2: $f_1$ (makespan), $f_2$ (energía) y $f_3$ (balance)}
+% ──────────────────────────────────────────────────────────────────────────────
+
+\subsubsection{Tabla de planificación (mínimo makespan)}
+
+\begin{table}[H]
+\centering
+\caption{Planificación óptima de mínimo makespan – Escenario 1, Problema 2.}
+\label{tab:sched_e1p2}
+\small
+\begin{tabular}{clrrr}
+\toprule
+\textbf{Máquina} & \textbf{Trabajo(Op.)} & \textbf{T.ini} & \textbf{T.fin} & \textbf{E.acum.} \\
+\midrule
+\multirow{5}{*}{1}
+  & J1(O4) &  4.20 &  9.00 &  7.80 \\
+  & J1(O5) &  9.00 & 12.80 &  9.70 \\
+  & J2(O5) & 12.80 & 16.60 & 11.60 \\
+  & J4(O5) & 16.60 & 20.40 & 13.50 \\
+  & J5(O4) & 20.40 & 25.20 & 21.30 \\
+\midrule
+\multirow{5}{*}{2}
+  & J1(O2) &  0.00 &  4.20 &  1.50 \\
+  & J3(O2) &  5.00 &  9.20 &  3.00 \\
+  & J4(O4) &  9.20 & 14.50 &  6.30 \\
+  & J5(O2) & 14.50 & 18.70 &  7.80 \\
+  & J6(O5) & 18.90 & 22.30 & 13.70 \\
+\midrule
+\multirow{5}{*}{3}
+  & J2(O1) &  0.00 &  2.50 &  3.50 \\
+  & J3(O1) &  2.50 &  5.00 &  7.00 \\
+  & J6(O1) &  5.00 &  7.50 & 10.50 \\
+  & J6(O2) &  7.50 & 15.10 & 17.10 \\
+  & J6(O4) & 15.10 & 18.90 & 25.90 \\
+\midrule
+\multirow{4}{*}{4}
+  & J2(O3) &  2.50 &  9.20 &  1.70 \\
+  & J3(O3) &  9.20 & 15.90 &  3.40 \\
+  & J3(O4) & 15.90 & 20.60 & 13.10 \\
+  & J3(O5) & 20.60 & 24.20 & 16.70 \\
+\midrule
+\multicolumn{2}{l}{\textbf{Makespan}} & \multicolumn{3}{r}{\textbf{25.20 s}} \\
+\multicolumn{2}{l}{\textbf{Energía total}} & \multicolumn{3}{r}{\textbf{77.60}} \\
+\multicolumn{2}{l}{\textbf{Balance}} & \multicolumn{3}{r}{\textbf{1}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/problem2/gantt_makespan.png}
+  \caption{Gantt – mínimo makespan. Escenario 1, Problema 2.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/problem2/pareto_gen1_2_3.png}
+  \caption{Frente de Pareto en generaciones 1–3 (proyección $f_1$–$f_2$).
+           Escenario 1, Problema 2.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.72\linewidth]{results/problem2/final_pareto.png}
+  \caption{Frente de Pareto 3D final. Escenario 1, Problema 2.}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Soluciones no dominadas representativas – Escenario 1, Problema 2.}
+\begin{tabular}{rrr}
+\toprule
+$f_1$ \textbf{Makespan (s)} & $f_2$ \textbf{Energía} & $f_3$ \textbf{Balance} \\
+\midrule
+25.20 & 77.60 & 1 \\ 27.80 & 69.80 & 1 \\ 31.20 & 62.80 & 3 \\
+32.20 & 57.80 & 4 \\ 34.00 & 56.90 & 4 \\ 37.60 & 50.60 & 6 \\
+42.90 & 47.50 & 7 \\ 53.80 & 40.70 & 8 \\ 73.90 & 37.80 & 10 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La incorporación de $f_3$ expone el triple conflicto: las soluciones con mejor balance
+de carga ($f_3\approx0$) suelen tener mayor makespan y mayor energía.
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Resultados – Escenario 2 (10 trabajos, 10 máquinas, 8 tipos de operación)}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Descripción del escenario}
+
+\begin{itemize}
+  \item 10 trabajos: $J_1=\{O_1,O_3,O_6,O_8\}$; $J_2=\{O_2,O_4,O_5,O_7\}$;
+        $J_3=\{O_1,\ldots,O_8\}$; $J_4=\{O_5,O_6,O_7,O_8\}$;
+        $J_5=\{O_1,O_2,O_4\}$; $J_6=\{O_3,O_5,O_7\}$;
+        $J_7=\{O_2,O_6,O_8\}$; $J_8=\{O_1,O_4,O_5,O_6\}$;
+        $J_9=\{O_2,O_3,O_5,O_8\}$; $J_{10}=\{O_1,O_4,O_7\}$.
+  \item 8 tipos de operación, 10 máquinas, 40 operaciones totales.
+  \item Espacio de búsqueda: $10^{40}$.
+\end{itemize}
+
+\subsection{Problema 1: $f_1$ y $f_2$}
+
+\subsubsection{Tabla de planificación}
+
+\begin{table}[H]
+\centering
+\caption{Planificación óptima de mínimo makespan – Escenario 2, Problema 1.}
+\label{tab:sched_e2p1}
+\small
+\begin{tabular}{clrrr}
+\toprule
+\textbf{Máq.} & \textbf{Trabajo(Op.)} & \textbf{T.ini} & \textbf{T.fin} & \textbf{E.acum.} \\
+\midrule
+\multirow{5}{*}{1}
+  & J1(O1) &  0.00 &  4.20 &  2.10 \\
+  & J1(O3) &  4.20 &  7.50 &  3.40 \\
+  & J1(O6) &  7.50 & 10.40 &  6.50 \\
+  & J3(O6) & 13.90 & 16.80 &  9.60 \\
+  & J9(O3) & 16.80 & 20.10 & 10.90 \\
+\midrule
+\multirow{3}{*}{2}
+  & J2(O2) &  0.00 &  3.20 &  1.80 \\
+  & J7(O2) &  3.20 &  6.40 &  3.60 \\
+  & J9(O2) &  6.40 &  9.60 &  5.40 \\
+\midrule
+\multirow{4}{*}{3}
+  & J3(O1) &  0.00 &  3.00 &  4.50 \\
+  & J3(O7) & 16.80 & 20.70 &  9.40 \\
+  & J3(O8) & 20.70 & 23.30 & 11.10 \\
+  & J4(O8) & 23.30 & 25.90 & 12.80 \\
+\midrule
+\multirow{4}{*}{4}
+  & J3(O2) &  3.00 &  5.80 &  3.40 \\
+  & J5(O2) &  8.30 & 11.10 &  6.80 \\
+  & J5(O4) & 11.10 & 14.40 &  8.90 \\
+  & J7(O8) & 18.10 & 23.80 & 13.50 \\
+\midrule
+\multirow{4}{*}{5}
+  & J4(O5) &  0.00 &  3.80 &  2.70 \\
+  & J5(O1) &  3.80 &  8.30 &  4.60 \\
+  & J8(O1) &  8.30 & 12.80 &  6.50 \\
+  & J10(O1)& 12.80 & 17.30 &  8.40 \\
+\midrule
+\multirow{5}{*}{6}
+  & J2(O4) &  3.20 &  5.70 &  1.40 \\
+  & J3(O4) &  9.30 & 11.80 &  2.80 \\
+  & J4(O6) & 11.80 & 15.70 &  5.60 \\
+  & J8(O4) & 15.70 & 18.20 &  7.00 \\
+  & J10(O4)& 18.20 & 20.70 &  8.40 \\
+\midrule
+\multirow{3}{*}{7}
+  & J2(O7) &  7.80 & 11.00 &  1.20 \\
+  & J6(O7) & 16.00 & 19.20 &  2.40 \\
+  & J10(O7)& 20.70 & 23.90 &  3.60 \\
+\midrule
+\multirow{3}{*}{8}
+  & J1(O8) & 10.40 & 13.70 &  2.20 \\
+  & J4(O7) & 15.70 & 22.60 &  9.70 \\
+  & J9(O8) & 22.60 & 25.90 & 11.90 \\
+\midrule
+\multirow{5}{*}{9}
+  & J2(O5) &  5.70 &  7.80 &  1.50 \\
+  & J3(O5) & 11.80 & 13.90 &  3.00 \\
+  & J6(O5) & 13.90 & 16.00 &  4.50 \\
+  & J8(O5) & 18.20 & 20.30 &  6.00 \\
+  & J9(O5) & 20.30 & 22.40 &  7.50 \\
+\midrule
+\multirow{4}{*}{10}
+  & J3(O3) &  5.80 &  9.30 &  2.60 \\
+  & J6(O3) &  9.30 & 12.80 &  5.20 \\
+  & J7(O6) & 12.80 & 18.10 &  8.70 \\
+  & J8(O6) & 20.30 & 25.60 & 12.20 \\
+\midrule
+\multicolumn{2}{l}{\textbf{Makespan}} & \multicolumn{3}{r}{\textbf{25.90 s}} \\
+\multicolumn{2}{l}{\textbf{Energía total}} & \multicolumn{3}{r}{\textbf{94.60}} \\
+\multicolumn{2}{l}{\textbf{Balance}} & \multicolumn{3}{r}{\textbf{2}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Diagramas de Gantt}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario2/problem1/gantt_makespan.png}
+  \caption{Gantt – mínimo makespan ($C_{\max}=25.90\,\text{s}$, energía$=94.60$).
+           Escenario 2, Problema 1.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario2/problem1/gantt_energy.png}
+  \caption{Gantt – mínima energía. Escenario 2, Problema 1.}
+\end{figure}
+
+\subsubsection{Dominancia de Pareto – generaciones 1, 2 y 3}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario2/problem1/pareto_gen1_2_3.png}
+  \caption{Frente de Pareto en generaciones 1–3. Escenario 2, Problema 1.}
+\end{figure}
+
+\subsubsection{Crowding Distance}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario2/problem1/crowding_distance.png}
+  \caption{Distancia de aglomeración – 3 casos. Escenario 2, Problema 1.}
+\end{figure}
+
+\subsubsection{Frente de Pareto final}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\linewidth]{results/escenario2/problem1/final_pareto.png}
+  \caption{Frente de Pareto final – Escenario 2, Problema 1.}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Soluciones no dominadas representativas – Escenario 2, Problema 1.}
+\begin{tabular}{rr}
+\toprule
+$f_1$ \textbf{Makespan (s)} & $f_2$ \textbf{Energía} \\
+\midrule
+25.90 & 94.60 \\ 26.40 & 90.90 \\ 27.00 & 87.70 \\
+28.40 & 81.10 \\ 29.70 & 77.40 \\ 30.30 & 75.80 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario2/problem1/convergence.png}
+  \caption{Curvas de convergencia. Escenario 2, Problema 1.}
+\end{figure}
+
+\subsection{Problema 2: $f_1$, $f_2$ y $f_3$}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario2/problem2/gantt_makespan.png}
+  \caption{Gantt – mínimo makespan ($C_{\max}=26.40\,\text{s}$, energía$=83.80$,
+           balance$=3$). Escenario 2, Problema 2.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario2/problem2/pareto_gen1_2_3.png}
+  \caption{Frente de Pareto en generaciones 1–3. Escenario 2, Problema 2.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.72\linewidth]{results/escenario2/problem2/final_pareto.png}
+  \caption{Frente de Pareto 3D final. Escenario 2, Problema 2.}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Soluciones no dominadas representativas – Escenario 2, Problema 2.}
+\begin{tabular}{rrr}
+\toprule
+$f_1$ & $f_2$ & $f_3$ \\
+\midrule
+26.40 & 83.80 & 3 \\ 26.40 & 88.20 & 2 \\ 27.20 & 79.60 & 5 \\
+28.10 & 78.90 & 4 \\ 28.30 & 78.40 & 4 \\ 29.00 & 73.30 & 5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario2/problem2/convergence.png}
+  \caption{Convergencia. Escenario 2, Problema 2.}
+\end{figure}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Resultados – Escenario 3 (12 trabajos, 5 máquinas, 15 tipos de operación)}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Descripción del escenario}
+
+\begin{itemize}
+  \item 12 trabajos con operaciones de $O_1$ a $O_{15}$; 5 máquinas; 59 operaciones totales.
+  \item Escenario altamente denso: algunas máquinas procesan más de 13 operaciones.
+  \item Espacio de búsqueda: $5^{59} \approx 1.73 \times 10^{41}$.
+\end{itemize}
+
+\subsection{Problema 1: $f_1$ y $f_2$}
+
+\subsubsection{Tabla de planificación}
+
+Dada la extensión de la tabla (59 operaciones, 5 máquinas), se muestra dividida en dos partes.
+
+\begin{table}[H]
+\centering
+\caption{Planificación mínimo makespan – Escenario 3, Prob. 1 (Máquinas 1–3).}
+\label{tab:sched_e3p1a}
+\scriptsize
+\begin{tabular}{clrrr}
+\toprule
+\textbf{Máq.} & \textbf{Trabajo(Op.)} & \textbf{T.ini} & \textbf{T.fin} & \textbf{E.acum.} \\
+\midrule
+\multirow{11}{*}{1}
+  & J1(O5)   &  2.40 &  8.90 &  4.50 \\
+  & J3(O7)   &  9.70 & 16.20 &  8.00 \\
+  & J5(O11)  & 16.20 & 25.90 &  9.00 \\
+  & J5(O12)  & 25.90 & 35.20 & 10.40 \\
+  & J5(O13)  & 35.20 & 39.70 & 16.20 \\
+  & J7(O8)   & 39.70 & 48.00 & 18.10 \\
+  & J8(O6)   & 48.00 & 56.10 & 19.10 \\
+  & J8(O11)  & 56.10 & 65.80 & 20.10 \\
+  & J9(O15)  & 65.80 & 73.80 & 21.20 \\
+  & J11(O13) & 73.80 & 78.30 & 27.00 \\
+  & J11(O15) & 78.30 & 86.30 & 28.10 \\
+\midrule
+\multirow{9}{*}{2}
+  & J3(O3)  &  0.00 &  9.70 &  2.20 \\
+  & J3(O9)  & 16.20 & 21.70 &  8.90 \\
+  & J3(O11) & 21.70 & 29.70 & 13.20 \\
+  & J3(O13) & 29.70 & 33.10 & 20.90 \\
+  & J3(O15) & 33.10 & 35.90 & 29.50 \\
+  & J11(O1) & 35.90 & 45.50 & 32.00 \\
+  & J11(O3) & 45.50 & 55.20 & 34.20 \\
+  & J12(O2) & 55.20 & 56.70 & 44.20 \\
+  & J12(O8) & 73.00 & 76.70 & 50.10 \\
+\midrule
+\multirow{14}{*}{3}
+  & J5(O10)  &  0.00 &  5.70 &  4.60 \\
+  & J7(O2)   &  5.70 & 14.50 &  6.10 \\
+  & J8(O1)   & 14.50 & 22.10 &  7.80 \\
+  & J9(O3)   & 22.10 & 30.60 & 10.90 \\
+  & J10(O9)  & 30.60 & 31.90 & 19.30 \\
+  & J10(O10) & 31.90 & 37.60 & 23.90 \\
+  & J10(O11) & 37.60 & 47.10 & 26.80 \\
+  & J11(O5)  & 55.20 & 58.80 & 33.90 \\
+  & J11(O7)  & 58.80 & 60.40 & 43.90 \\
+  & J11(O9)  & 60.40 & 61.70 & 52.30 \\
+  & J12(O4)  & 61.70 & 67.40 & 58.60 \\
+  & J12(O6)  & 67.40 & 73.00 & 63.30 \\
+  & J12(O10) & 76.70 & 82.40 & 67.90 \\
+  & J12(O12) & 82.40 & 85.20 & 74.60 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Planificación mínimo makespan – Escenario 3, Prob. 1 (Máquinas 4–5).}
+\label{tab:sched_e3p1b}
+\scriptsize
+\begin{tabular}{clrrr}
+\toprule
+\textbf{Máq.} & \textbf{Trabajo(Op.)} & \textbf{T.ini} & \textbf{T.fin} & \textbf{E.acum.} \\
+\midrule
+\multirow{11}{*}{4}
+  & J1(O8)   &  8.90 & 16.10 &  5.00 \\
+  & J1(O12)  & 16.10 & 17.50 & 14.00 \\
+  & J4(O1)   & 17.50 & 23.90 & 18.00 \\
+  & J4(O2)   & 23.90 & 30.30 & 20.90 \\
+  & J4(O4)   & 32.90 & 37.80 & 27.20 \\
+  & J9(O4)   & 37.80 & 42.70 & 33.50 \\
+  & J9(O7)   & 42.70 & 52.20 & 34.50 \\
+  & J9(O8)   & 52.20 & 59.40 & 39.50 \\
+  & J9(O12)  & 59.40 & 60.80 & 48.50 \\
+  & J11(O11) & 61.70 & 70.80 & 49.50 \\
+  & J12(O14) & 85.20 & 86.90 & 58.00 \\
+\midrule
+\multirow{14}{*}{5}
+  & J1(O1)  &  0.00 &  2.40 &  7.10 \\
+  & J2(O2)  &  2.40 &  9.80 &  9.90 \\
+  & J2(O4)  &  9.80 & 13.40 & 18.40 \\
+  & J2(O6)  & 13.40 & 14.80 & 28.40 \\
+  & J2(O10) & 14.80 & 17.50 & 35.60 \\
+  & J2(O14) & 17.50 & 27.40 & 36.60 \\
+  & J4(O3)  & 30.30 & 32.90 & 44.90 \\
+  & J4(O5)  & 37.80 & 42.90 & 49.20 \\
+  & J5(O14) & 42.90 & 52.80 & 50.20 \\
+  & J5(O15) & 52.80 & 60.20 & 52.90 \\
+  & J6(O5)  & 60.20 & 65.30 & 57.20 \\
+  & J6(O10) & 65.30 & 68.00 & 64.40 \\
+  & J6(O15) & 68.00 & 75.40 & 67.10 \\
+  & J7(O14) & 75.40 & 85.30 & 68.10 \\
+\midrule
+\multicolumn{2}{l}{\textbf{Makespan}} & \multicolumn{3}{r}{\textbf{86.90 s}} \\
+\multicolumn{2}{l}{\textbf{Energía total}} & \multicolumn{3}{r}{\textbf{278.90}} \\
+\multicolumn{2}{l}{\textbf{Balance}} & \multicolumn{3}{r}{\textbf{5}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Diagramas de Gantt}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario3/problem1/gantt_makespan.png}
+  \caption{Gantt – mínimo makespan ($C_{\max}=86.90\,\text{s}$).
+           Escenario 3, Problema 1.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario3/problem1/gantt_energy.png}
+  \caption{Gantt – mínima energía. Escenario 3, Problema 1.}
+\end{figure}
+
+\subsubsection{Dominancia de Pareto – generaciones 1, 2 y 3}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario3/problem1/pareto_gen1_2_3.png}
+  \caption{Frente de Pareto en generaciones 1–3. Escenario 3, Problema 1.}
+\end{figure}
+
+\subsubsection{Crowding Distance}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario3/problem1/crowding_distance.png}
+  \caption{Crowding distance – 3 casos. Escenario 3, Problema 1.}
+\end{figure}
+
+\subsubsection{Frente de Pareto final y soluciones no dominadas}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\linewidth]{results/escenario3/problem1/final_pareto.png}
+  \caption{Frente de Pareto final. Escenario 3, Problema 1.}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Soluciones no dominadas representativas – Escenario 3, Problema 1.}
+\begin{tabular}{rr}
+\toprule
+$f_1$ \textbf{Makespan (s)} & $f_2$ \textbf{Energía} \\
+\midrule
+86.90 & 278.90 \\ 88.10 & 274.60 \\ 89.70 & 273.10 \\
+92.90 & 262.80 \\ 93.70 & 249.70 \\ 95.50 & 246.20 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario3/problem1/convergence.png}
+  \caption{Convergencia. Escenario 3, Problema 1.}
+\end{figure}
+
+\subsection{Problema 2: $f_1$, $f_2$ y $f_3$}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario3/problem2/gantt_makespan.png}
+  \caption{Gantt – mínimo makespan ($C_{\max}=97.00\,\text{s}$, balance$=2$).
+           Escenario 3, Problema 2.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario3/problem2/pareto_gen1_2_3.png}
+  \caption{Frente de Pareto en generaciones 1–3. Escenario 3, Problema 2.}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.72\linewidth]{results/escenario3/problem2/final_pareto.png}
+  \caption{Frente de Pareto 3D final. Escenario 3, Problema 2.}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Soluciones no dominadas representativas – Escenario 3, Problema 2.}
+\begin{tabular}{rrr}
+\toprule
+$f_1$ & $f_2$ & $f_3$ \\
+\midrule
+ 97.00 & 234.40 & 2 \\ 100.10 & 235.80 & 1 \\ 108.30 & 225.30 & 3 \\
+110.60 & 216.80 & 3 \\ 111.10 & 213.70 & 4 \\ 118.50 & 204.30 & 5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{results/escenario3/problem2/convergence.png}
+  \caption{Convergencia. Escenario 3, Problema 2.}
+\end{figure}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Comparación entre escenarios}
+% ══════════════════════════════════════════════════════════════════════════════
+
+\begin{table}[H]
+\centering
+\caption{Mejor solución de mínimo makespan para cada escenario y problema.}
+\label{tab:comparacion}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Escenario} & \textbf{Problema} &
+$f_1^*$ \textbf{(s)} & $f_2^*$ & $f_3^*$ \\
+\midrule
+\multirow{2}{*}{Esc.\ 1 (6J, 4M)}
+  & P1 (2-obj) & 24.30 & 76.20 & — \\
+  & P2 (3-obj) & 25.20 & 77.60 & 1 \\
+\midrule
+\multirow{2}{*}{Esc.\ 2 (10J, 10M)}
+  & P1 (2-obj) & 25.90 & 94.60 & — \\
+  & P2 (3-obj) & 26.40 & 83.80 & 3 \\
+\midrule
+\multirow{2}{*}{Esc.\ 3 (12J, 5M)}
+  & P1 (2-obj) & 86.90 & 278.90 & — \\
+  & P2 (3-obj) & 97.00 & 234.40 & 2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Varios patrones emergen de esta comparación:
+
+\begin{enumerate}
+  \item \textbf{Impacto de la cantidad de máquinas.} El Escenario 2 (10 máquinas)
+        produce un makespan comparable al Escenario 1 (4 máquinas) a pesar de tener
+        10 trabajos en lugar de 6. La mayor disponibilidad de máquinas permite paralelizar
+        mejor las operaciones, compensando el mayor volumen de trabajo.
+
+  \item \textbf{Cuello de botella con pocas máquinas.} En el Escenario 3 (5 máquinas para
+        59 operaciones), el makespan sube a 86.90\,s y la energía a 278.90, evidenciando
+        que la concentración de carga en 5 máquinas es el factor limitante principal.
+
+  \item \textbf{Efecto de $f_3$.} En los tres escenarios, añadir el objetivo de balance
+        ($f_3$) incrementa el makespan óptimo, pero el aumento es modesto en los
+        Escenarios 1 y 2 ($\leq 2\,\%$) y más pronunciado en el Escenario 3 ($+11.6\,\%$),
+        donde el desequilibrio estructural de carga es mayor.
+
+  \item \textbf{Tamaño del espacio de búsqueda.} A pesar de espacios de búsqueda 29 y
+        30 órdenes de magnitud mayores, NSGA-II con los mismos parámetros ($N=100$,
+        200 generaciones) sigue encontrando soluciones de calidad razonable,
+        confirmando la robustez del enfoque evolutivo.
+\end{enumerate}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Conclusiones}
+% ══════════════════════════════════════════════════════════════════════════════
+
+La implementación de NSGA-II para el FJSP multiobjetivo demostró ser eficaz en los tres
+escenarios evaluados, produciendo frentes de Pareto bien distribuidos y soluciones que
+respetan todas las restricciones de precedencia y asignación.
+
+Los resultados confirman la existencia de conflictos genuinos entre los objetivos:
+reducir el makespan generalmente implica aumentar el consumo energético, y optimizar
+el balance de carga ($f_3$) introduce compromisos adicionales con $f_1$ y $f_2$.
+La magnitud de estos conflictos depende fuertemente de la relación entre el número de
+operaciones totales y el número de máquinas disponibles.
+
+La \textbf{codificación entera} fue adecuada y escaló sin modificaciones a los tres
+escenarios.  La \textbf{cruza de dos puntos} y la \textbf{mutación por reinicio aleatorio}
+con $p_m = 1/k$ ofrecieron un buen equilibrio entre exploración e intensificación,
+aunque en escenarios de alta dimensionalidad como el Escenario 3 sería recomendable
+aumentar la población o el número de generaciones para garantizar una mejor convergencia.
+
+Una limitación identificada es que la codificación no incluye el orden de secuenciación
+dentro de cada máquina (se usa FIFO determinista por índice de trabajo).  Incorporar la
+secuenciación como parte del cromosoma ampliaría el espacio de búsqueda pero podría
+producir soluciones de mayor calidad, especialmente cuando operaciones de distintos
+trabajos compiten por las mismas máquinas.
+
+\vspace{1em}
+\noindent\textbf{Michel, Achile Marie Eugène.}
+
+\vspace{0.3em}
+Esta práctica me permitió comprender de manera concreta el funcionamiento del
+ordenamiento por dominancia de Pareto y su interacción con el estimador de densidad
+(crowding distance) como mecanismo de diversificación.
+El mayor aprendizaje fue verificar empíricamente cómo la estructura del problema —
+concretamente la relación máquinas/operaciones — condiciona tanto el makespan óptimo
+como la forma del frente de Pareto.  El escenario 3, con pocas máquinas y muchas
+operaciones, produjo un frente más alargado y con mayor varianza en energía que los
+otros dos, revelando el impacto directo del diseño de la instancia sobre el espacio
+de soluciones no dominadas.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{thebibliography}{9}
+\bibitem{deb2002fast}
+  K.~Deb, A.~Pratap, S.~Agarwal, T.~Meyarivan,
+  ``A fast and elitist multiobjective genetic algorithm: NSGA-II,''
+  \textit{IEEE Trans.\ Evol.\ Comput.}, vol.~6, no.~2, pp.~182--197, 2002.
+\bibitem{kacem2002}
+  I.~Kacem, S.~Hammadi, P.~Borne,
+  ``Approach by localization and multiobjective evolutionary optimization for
+  flexible job-shop scheduling problems,''
+  \textit{IEEE Trans.\ Syst.\ Man Cybern.}, vol.~32, no.~1, pp.~1--13, 2002.
+\bibitem{pinedo2016}
+  M.~L.~Pinedo, \textit{Scheduling: Theory, Algorithms, and Systems}, 5th ed.
+  Springer, 2016.
+\end{thebibliography}
+
+\end{document}
